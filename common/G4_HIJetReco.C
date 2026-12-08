@@ -39,6 +39,11 @@ namespace G4HIJETS
   // do_flow = 3 --psi2 derived from sEPD
   int do_flow = 0;
   bool do_CS = false;
+
+  ///! SubtractTowers and CopyAndSubtractJets (all chains): scale the EMCal UE of a retowered tower by its live
+  ///! fraction (1 - dead, from RetowerCEMC), renormalized per eta ring, so a partly dead tower
+  ///! no longer loses a full tower of UE; on by default (set false for the old behavior)
+  bool ue_live_fraction = true;
 }  // namespace G4HIJETS
 
 void HIJetReco()
@@ -99,9 +104,9 @@ void HIJetReco()
 
 
   CopyAndSubtractJets *casj = new CopyAndSubtractJets();
+  casj->set_ue_live_fraction(G4HIJETS::ue_live_fraction);
   casj->SetFlowModulation(G4HIJETS::do_flow);
   casj->Verbosity(verbosity); 
-  casj->set_towerinfo(true);
   se->registerSubsystem(casj);
   
 
@@ -116,9 +121,9 @@ void HIJetReco()
   
 
   SubtractTowers *st = new SubtractTowers();
+  st->set_ue_live_fraction(G4HIJETS::ue_live_fraction);
   st->SetFlowModulation(G4HIJETS::do_flow);
   st->Verbosity(verbosity);
-  st->set_towerinfo(true);
   se->registerSubsystem(st);
 
   towerjetreco = new JetReco();

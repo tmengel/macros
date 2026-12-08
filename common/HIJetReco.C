@@ -29,6 +29,12 @@
 
 #include <fun4all/Fun4AllServer.h>
 
+#include <cmath>
+#include <iostream>
+#include <string>
+#include <utility>
+#include <vector>
+
 R__LOAD_LIBRARY(libg4jets.so)
 R__LOAD_LIBRARY(libglobalvertex.so)
 R__LOAD_LIBRARY(libjetbackground.so)
@@ -89,6 +95,19 @@ namespace HIJETS
 
   ///! sets prefix of nodes to store jets
   std::string algo_prefix = "AntiKt";
+
+  ///! SubtractTowers and CopyAndSubtractJets (all chains): scale the EMCal UE of a retowered tower by its live
+  ///! fraction (1 - dead, from RetowerCEMC), renormalized per eta ring, so a partly dead tower
+  ///! no longer loses a full tower of UE; on by default (set false for the old behavior)
+  bool ue_live_fraction = true;
+
+  ///! RetowerCEMC: flag fully masked retowered towers as bad in every eta ring (all chains). Off by default:
+  ///! in 13 of the 24 rings they stay good with zero energy (rounding of the dead fraction). The rho UE payload
+  ///! must be made with the same setting (Fun4All_RhoUECalib.C runs with it off)
+  bool retower_mask_fully_dead = false;
+
+  ///! also make jets from the unsubtracted towers: <algo_prefix>_Tower_r0X_Raw
+  bool do_raw_jets = false;
 
   ///! sets the embedding g4 flag used to determine which particles are classified as 'truth' in MakeHITruthJets
   ///! if you don't know what this is, you probably don't need to change it
@@ -203,6 +222,7 @@ void MakeHITowerJets()
   rcemc->Verbosity(verbosity);
   rcemc->set_towerinfo(true);
   rcemc->set_frac_cut(1);  // fraction of retower that must be masked to mask the full retower. 1=do not apply extra masking
+  rcemc->set_mask_fully_dead(HIJETS::retower_mask_fully_dead);
   rcemc->set_do_rescale(false); // scale the retowered towers up to account for dead area? 
   rcemc->set_towerNodePrefix(HIJETS::tower_prefix);
   se->registerSubsystem(rcemc);
@@ -237,9 +257,9 @@ void MakeHITowerJets()
   se->registerSubsystem(dtb);
 
   CopyAndSubtractJets *casj = new CopyAndSubtractJets();
+  casj->set_ue_live_fraction(HIJETS::ue_live_fraction);
   casj->SetFlowModulation(HIJETS::do_flow);
   casj->Verbosity(verbosity);
-  casj->set_towerinfo(true);
   casj->set_towerNodePrefix(HIJETS::tower_prefix);
   se->registerSubsystem(casj);
 
@@ -254,9 +274,9 @@ void MakeHITowerJets()
   se->registerSubsystem(dtb2);
 
   SubtractTowers *st = new SubtractTowers();
+  st->set_ue_live_fraction(HIJETS::ue_live_fraction);
   st->SetFlowModulation(HIJETS::do_flow);
   st->Verbosity(verbosity);
-  st->set_towerinfo(true);
   st->set_towerNodePrefix(HIJETS::tower_prefix);
   se->registerSubsystem(st);
 
@@ -283,6 +303,37 @@ void MakeHITowerJets()
   se->registerSubsystem(towerjetreco);
 
   return;
+}
+
+// ----------------------------------------------------------------------------
+//! Jets from the unsubtracted towers (must run after MakeHITowerJets(): retowered EMCal)
+// ----------------------------------------------------------------------------
+void MakeHIRawTowerJets()
+{
+  int verbosity = std::max(Enable::VERBOSITY, Enable::HIJETS_VERBOSITY);
+  Fun4AllServer *se = Fun4AllServer::instance();
+
+  JetReco *towerjetreco = new JetReco("TowerJetReco_Raw");
+  TowerJetInput *incemc = new TowerJetInput(Jet::CEMC_TOWERINFO_RETOWER, HIJETS::tower_prefix);
+  TowerJetInput *inihcal = new TowerJetInput(Jet::HCALIN_TOWERINFO, HIJETS::tower_prefix);
+  TowerJetInput *inohcal = new TowerJetInput(Jet::HCALOUT_TOWERINFO, HIJETS::tower_prefix);
+  if (HIJETS::do_vertex_type)
+  {
+    incemc->set_GlobalVertexType(HIJETS::vertex_type);
+    inihcal->set_GlobalVertexType(HIJETS::vertex_type);
+    inohcal->set_GlobalVertexType(HIJETS::vertex_type);
+  }
+  towerjetreco->add_input(incemc);
+  towerjetreco->add_input(inihcal);
+  towerjetreco->add_input(inohcal);
+  for (const auto &[r, tag] : std::vector<std::pair<float, std::string>>{{0.2, "r02"}, {0.3, "r03"}, {0.4, "r04"}, {0.5, "r05"}})
+  {
+    towerjetreco->add_algo(HIJETS::GetFJAlgo(r), HIJETS::algo_prefix + "_Tower_" + tag + "_Raw");
+  }
+  towerjetreco->set_algo_node(HIJETS::jet_node);
+  towerjetreco->set_input_node("TOWER");
+  towerjetreco->Verbosity(verbosity);
+  se->registerSubsystem(towerjetreco);
 }
 
 // ----------------------------------------------------------------------------
@@ -365,6 +416,7 @@ void HIJetReco()
 
   // run approriate jet reconstruction routines
   if (Enable::HIJETS_TOWER) MakeHITowerJets();
+  if (Enable::HIJETS_TOWER && HIJETS::do_raw_jets) MakeHIRawTowerJets();
   if (Enable::HIJETS_TRACK) MakeHITrackJets();
   if (Enable::HIJETS_PFLOW) MakeHIPFlowJets();
 }
